@@ -5,8 +5,8 @@ name := "jev-llm-connect-four"
 scalaVersion := "3.10.1"
 
 libraryDependencies ++= Seq(
-  "com.jamesward" %% "zio-bedrock" % "0.2.0",
-  "com.jamesward" %% "zio-decisions" % "0.2.0",
+  "com.jamesward" %% "zio-bedrock" % "0.2.1",
+  "com.jamesward" %% "zio-decisions" % "0.2.1",
 
   "org.webjars.npm" % "tailwindcss__browser" % "4.3.4" % WebJar,
 
@@ -22,7 +22,7 @@ addCommandAlias("dev", "~runReload")
 
 // Agent Skills are extracted for coding agents and stay off the application classpath.
 skillsJarsOutputDir := Some(file(".kiro/skills"))
-libraryDependencies += "com.jamesward" % "skills" % "0.0.30" % Skills
+libraryDependencies += "com.jamesward" % "skills" % "0.0.33" % Skills
 
 scalacOptions ++= Seq(
   "-deprecation",
