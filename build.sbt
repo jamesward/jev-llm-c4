@@ -43,6 +43,13 @@ lazy val root = (project in file("."))
     Compile / unmanagedResourceDirectories +=
       (client / Compile / fullLinkJS / scalaJSLinkerOutputDirectory).value.getParentFile,
     Compile / unmanagedResources := (Compile / unmanagedResources).dependsOn(client / Compile / fullLinkJS).value,
+    // The stylesheet's scan reads the linked script itself, after linking: from a clean build the resource listing
+    // it otherwise takes the script from can be made before `fullLinkJS` writes it, and the classes only the script
+    // uses were missing (CI, 2026-12-22)
+    Compile / tailwind4sScan := {
+      val _ = (client / Compile / fullLinkJS).value
+      (Compile / tailwind4sScan).value :+ (client / Compile / fullLinkJS / scalaJSLinkerOutputDirectory).value / "connect-four.js"
+    },
   )
 
 addCommandAlias("dev", "~runReload")
