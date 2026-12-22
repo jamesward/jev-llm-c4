@@ -28,6 +28,8 @@ Only models verified to support native JSON-schema structured output on their co
 ./sbta dev
 ```
 
+The page's styles are Tailwind classes written as `tw"…"` ([tailwind4s](https://github.com/jamesward/tailwind4s)), checked when they compile against `src/main/tailwind/connect-four.css` and compiled in the build into `/static/connect-four.css`. The page's script is Scala.js (`client/`), linked into `/static/connect-four.js`. A change to either takes effect after a rebuild and restart.
+
 ### Anonymous API safety
 
 The public API has no prompt or generic inference endpoint. A game start accepts

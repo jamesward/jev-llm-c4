@@ -28,6 +28,11 @@ object Main extends ZIOAppDefault:
   ): Boolean =
     game.status != GameStatus.Thinking && lastEventId.exists(_ >= latest.sequence)
 
+  // The page's script and stylesheet, asked for again each time (no-cache): a browser would otherwise keep running an
+  // old build's script
+  private val assets: Routes[Any, Nothing] =
+    Routes.serveResources(Path.empty / "static", "public") @@ Middleware.addHeader(Header.CacheControl.NoCache)
+
   val routes: Routes[GameService & ModelAvailability, Nothing] = Routes(
     Method.GET / Root -> Handler.fromFunctionZIO[Request]: _ =>
       ZIO.serviceWith[ModelAvailability]: availability =>
@@ -77,7 +82,7 @@ object Main extends ZIOAppDefault:
         case Some(game) => Response.json(game.toJson)
         case None       => errorResponse("Game not found", Status.NotFound)
     ,
-  )
+  ) ++ assets
 
   private val serverLayer =
     ZLayer.fromZIO:

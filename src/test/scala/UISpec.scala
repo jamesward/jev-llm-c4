@@ -6,6 +6,15 @@ object UISpec extends ZIOSpecDefault:
   private def occurrences(value: String, fragment: String): Int =
     value.sliding(fragment.length).count(_ == fragment)
 
+  // The page's script (`client`'s release link) and stylesheet (tailwind4s), as the server serves them
+  private def resource(name: String): String =
+    val in = getClass.getClassLoader.getResourceAsStream(s"public/$name")
+    try String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+    finally in.close()
+
+  private lazy val script = resource("connect-four.js")
+  private lazy val css = resource("connect-four.css")
+
   def spec = suite("UI")(
     test("links to the GitHub repository with an accessible icon") {
       assertTrue(
@@ -23,7 +32,7 @@ object UISpec extends ZIOSpecDefault:
         rendered.contains("every LLM turn timed and priced"),
         rendered.contains("LLM rates verified"),
         rendered.contains("matchups are cached"),
-        UIAssets.clientScript.contains("Cached replay"),
+        script.contains("Cached replay"),
         !rendered.contains("Bedrock cost"),
       )
     },
@@ -41,60 +50,63 @@ object UISpec extends ZIOSpecDefault:
       )
     },
     test("opens request and response details in a safe move-history modal") {
-      val script = UIAssets.clientScript
       assertTrue(
         rendered.contains("id=\"move-details-modal\""),
         rendered.contains("id=\"move-details-request\""),
         rendered.contains("id=\"move-details-response\""),
         script.contains("data-move-turn"),
-        script.contains("move.requestDetails"),
-        script.contains("move.responseDetails"),
-        script.contains("function formatJsonValue(value, depth)"),
-        script.contains("containsOnlyPrimitives"),
-        script.contains(".join(', ') + ']'"),
-        script.contains("formatJsonValue(JSON.parse(value), 0)"),
-        script.contains("move.player === 'Jev'"),
-        script.contains("classList.toggle('whitespace-pre', isJev)"),
-        script.contains("classList.toggle('whitespace-pre-wrap', !isJev)"),
-        script.contains("classList.toggle('break-words', !isJev)"),
-        script.contains("element.textContent"),
+        script.contains("No request details recorded."),
+        script.contains("No response details recorded."),
         occurrences(rendered, "overflow-x-auto") >= 2,
         occurrences(rendered, "min-w-0") >= 2,
-        !script.contains("innerHTML = move.requestDetails"),
-        !script.contains("innerHTML = move.responseDetails"),
+        // the script builds elements and text nodes: what a game holds never becomes markup
+        !script.contains("innerHTML"),
       )
     },
-    test("renders rejected turns in history without animating a board piece") {
-      val script = UIAssets.clientScript
+    test("renders rejected turns in history") {
       assertTrue(
-        script.contains("m.outcome === 'Rejected'"),
-        script.contains("Rejected</span>"),
+        script.contains("Rejected"),
         script.contains("attempted column"),
         script.contains("no column returned"),
-        script.contains("newest.outcome === 'Played'"),
-        script.contains("move.outcome === 'Rejected' ? ' · rejected'"),
-        script.contains("data-move-turn"),
+        script.contains("rejected"),
       )
     },
-    test("updates consolidated costs, timing, and tokens on every render") {
-      val script = UIAssets.clientScript
+    test("follows a game's server-sent events") {
       assertTrue(
-        !script.contains("getElementById('bedrock-cost')"),
-        script.contains("name + '-cost'"),
-        script.contains("name + '-time'"),
-        script.contains("name + '-usage'"),
-        script.contains("sum + m.inputTokens"),
-        script.contains("sum + m.outputTokens"),
-        script.contains("next.bedrockCostUsd"),
-        script.contains("next.jevCostUsd"),
-        script.contains("new EventSource"),
+        script.contains("EventSource"),
         script.contains("/events"),
-        script.contains("addEventListener('turn-start'"),
-        script.contains("addEventListener('turn-end'"),
-        script.contains("eventSource !== source"),
-        script.contains("update.sequence <= lastEventSequence"),
+        script.contains("turn-start"),
+        script.contains("turn-end"),
+        script.contains("Could not read live game event"),
         !script.contains("setInterval("),
-        !script.contains("function poll("),
+      )
+    },
+    test("links its compiled stylesheet and script, with no inline script or browser Tailwind") {
+      assertTrue(
+        rendered.contains("<link rel=\"stylesheet\" href=\"/static/connect-four.css\""),
+        rendered.contains("src=\"/static/connect-four.js\""),
+        !rendered.contains("tailwindcss"),
+        !rendered.contains("text/tailwindcss"),
+        !rendered.contains("onclick"),
+        occurrences(rendered, "<script") == 1,
+      )
+    },
+    test("the stylesheet has the classes of the page and of its script") {
+      val pageClasses = "class=\"([^\"]*)\"".r.findAllMatchIn(rendered).flatMap(_.group(1).split(' ')).toSet
+      // as a CSS selector: every character but a letter, digit, `-` or `_` escaped
+      def selector(c: String) = "." + c.flatMap(ch => if ch.isLetterOrDigit || ch == '-' || ch == '_' then ch.toString else s"\\$ch")
+      val missing = pageClasses.filterNot(c => css.contains(selector(c)))
+      assertTrue(
+        pageClasses.size > 100,
+        missing.isEmpty,
+        css.contains(".bg-slate-950"),
+        css.contains(".piece-jev"),
+        css.contains("@keyframes drop"),
+        // only the script uses these
+        css.contains(".line-clamp-3"),
+        css.contains(".thinking-ring"),
+        css.contains(".whitespace-pre-wrap"),
+        css.contains(".text-rose-300"),
       )
     },
   )
