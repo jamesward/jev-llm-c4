@@ -7,7 +7,7 @@ object Main extends ZIOAppDefault:
   private def errorResponse(message: String, status: Status): Response =
     Response.json(ApiError(message).toJson).status(status)
 
-  private val MaxStartGameRequestBytes = 1024L
+  val MaxStartGameRequestBytes = 1024L
 
   private def startGameRequest(request: Request): IO[String, StartGameRequest] =
     request.body.asStream
@@ -87,10 +87,11 @@ object Main extends ZIOAppDefault:
 
   def run =
     RequiredEnvironment.validateLive.flatMap: _ =>
-      Server.serve(routes).provide(
+      Server.serve(JevLlmC4Guard(routes)).provide(
         serverLayer,
         Client.default,
         ModelAvailability.live,
         MoveChooser.live,
         GameService.live,
+        JevLlmC4Guard.layer,
       )

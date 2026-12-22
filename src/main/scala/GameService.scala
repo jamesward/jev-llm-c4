@@ -4,6 +4,8 @@ import zio.stream.*
 
 trait GameService:
   def start(request: StartGameRequest): IO[String, GameSnapshot]
+  /** True if `start(request)` would replay a cached game, calling no model. */
+  def replays(request: StartGameRequest): UIO[Boolean]
   def get(id: String): UIO[Option[GameSnapshot]]
   def events(id: String, afterSequence: Long = 0L): UIO[Option[ZStream[Any, Nothing, GameEvent]]]
   def lastEvent(id: String): UIO[Option[GameEvent]]
@@ -113,6 +115,14 @@ object GameService:
                   .catchAll(error => failGame(id, error, session))
           _ <- launch(id, work, Option.when(uncached)(key))
         yield initial
+
+    def replays(request: StartGameRequest): UIO[Boolean] =
+      val key =
+        for
+          model <- availability.findAvailable(request.modelId)
+          first <- firstPlayer(request.firstPlayer)
+        yield CacheKey(model.id, first)
+      key.fold(ZIO.succeed(false))(k => cache.get.map(_.contains(k)))
 
     def get(id: String): UIO[Option[GameSnapshot]] =
       games.get.map(_.get(id))
@@ -255,11 +265,14 @@ object GameService:
         _ <- begin.succeed(())
       yield ()
 
-    private def parseFirstPlayer(raw: String): IO[String, Player] =
+    private def firstPlayer(raw: String): Option[Player] =
       raw.trim.toLowerCase match
-        case "jev" => ZIO.succeed(Player.Jev)
-        case "llm" => ZIO.succeed(Player.Llm)
-        case other => ZIO.fail(s"Unknown first player '$other'; expected jev or llm")
+        case "jev" => Some(Player.Jev)
+        case "llm" => Some(Player.Llm)
+        case _     => None
+
+    private def parseFirstPlayer(raw: String): IO[String, Player] =
+      ZIO.fromOption(firstPlayer(raw)).orElseFail(s"Unknown first player '${raw.trim.toLowerCase}'; expected jev or llm")
 
     private def runGame(
       snapshot: GameSnapshot,
