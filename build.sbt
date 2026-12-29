@@ -5,7 +5,7 @@ scalaVersion := "3.10.1"
 
 // Agent Skills are extracted for coding agents and stay off the application classpath.
 skillsJarsOutputDir := Some(file(".kiro/skills"))
-libraryDependencies += "com.jamesward" % "skills" % "0.0.34" % Skills
+libraryDependencies += "com.jamesward" % "skills" % "0.0.35" % Skills
 
 scalacOptions ++= Seq(
   "-deprecation",
