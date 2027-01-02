@@ -4,6 +4,9 @@ import zio.http.*
 import zio.json.*
 
 object Main extends ZIOAppDefault:
+  // The bootstrap, not `.provide`, so that the fibers the server forks inherit it.
+  override val bootstrap: ZLayer[ZIOAppArgs, Any, Any] = AppLogging.json
+
   private def errorResponse(message: String, status: Status): Response =
     Response.json(ApiError(message).toJson).status(status)
 

@@ -74,9 +74,9 @@ object JevLlmC4Guard:
     ZLayer.scoped(ZIO.serviceWithZIO[GameService](service => make(service.replays)))
 
   /**
-   * `routes` behind the guard. The app has no request logger or `request_id` annotation yet; when it
-   * gets them, they go inside the guard (`routes @@ requestLogging @@ requestId @@ Guard.fromEnvironment`)
-   * so the request-served line carries the guard's annotations.
+   * `routes` behind the guard. The defect log, the request log and the `request_id` annotation are inside
+   * it, so their lines carry the guard's annotations.
    */
   def apply[Env, Err](routes: Routes[Env, Err]): Routes[Env & Guard, Err] =
-    routes @@ Guard.fromEnvironment
+    routes @@ AppLogging.logDefects @@ Middleware.requestLogging(loggedRequestHeaders = ClientId.identifyingHeaders) @@
+      AppLogging.requestId @@ Guard.fromEnvironment

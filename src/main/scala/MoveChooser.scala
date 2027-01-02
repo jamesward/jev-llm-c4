@@ -4,7 +4,7 @@ import com.jamesward.zio_decisions.Decisions
 import com.jamesward.zio_decisions.typesafe.TypeSafe
 import ConnectFour.*
 import zio.*
-import zio.http.{Client as HttpClient, URL}
+import zio.http.{Client as HttpClient, Status, URL}
 import zio.json.*
 import zio.schema.{Schema, derived}
 
@@ -21,7 +21,11 @@ object MoveChooser:
     responseDetails: String = "",
   )
 
-  sealed abstract class TurnFailure(message: String) extends RuntimeException(message):
+  /** `error` is the provider's, if the request itself failed. */
+  sealed abstract class TurnFailure(message: String, error: Option[Throwable])
+      extends RuntimeException(message, error.orNull):
+    /** The level of the failed game's log line (`GameService`). */
+    def logLevel: LogLevel
     def attemptedColumn: Option[Int]
     def inputTokens: Int
     def outputTokens: Int
@@ -35,7 +39,10 @@ object MoveChooser:
     outputTokens: Int = 0,
     requestDetails: String = "",
     responseDetails: String = "",
-  ) extends TurnFailure(details)
+    error: Option[Decisions.Error] = None,
+  ) extends TurnFailure(details, error):
+    // Without an `error`, Jev answered with something other than the options it was given.
+    def logLevel: LogLevel = error.fold(LogLevel.Error)(jevLogLevel)
 
   final case class BedrockTurnFailure(
     modelLabel: String,
@@ -46,7 +53,32 @@ object MoveChooser:
     outputTokens: Int = 0,
     requestDetails: String = "",
     responseDetails: String = "",
-  ) extends TurnFailure(s"$modelLabel ($modelId): $details")
+    error: Option[Bedrock.Error] = None,
+  ) extends TurnFailure(s"$modelLabel ($modelId): $details", error):
+    // Without an `error`, the LLM chose an illegal column: a bad move, not a fault.
+    def logLevel: LogLevel = error.fold(LogLevel.Warning)(llmLogLevel)
+
+  // heroku-ops alerts on FATAL at once and on a run of ERRORs: FATAL for a key that's refused (every game fails until
+  // someone replaces it), WARN for what passes by itself, ERROR for the rest.
+  def jevLogLevel(error: Decisions.Error): LogLevel = error match
+    case _: (Decisions.Error.Authentication | Decisions.Error.PermissionDenied | Decisions.Error.MissingApiKey) =>
+      LogLevel.Fatal
+    case _: (Decisions.Error.RateLimit | Decisions.Error.ServiceOverloaded | Decisions.Error.InternalServer |
+          Decisions.Error.Transport) => LogLevel.Warning
+    case Decisions.Error.Unexpected(status, _) => unexpectedLogLevel(status)
+    case _ => LogLevel.Error
+
+  def llmLogLevel(error: Bedrock.Error): LogLevel = error match
+    case _: Bedrock.Error.AccessDenied => LogLevel.Fatal
+    case _: (Bedrock.Error.Throttling | Bedrock.Error.ModelTimeout | Bedrock.Error.ModelErr |
+          Bedrock.Error.InternalServer | Bedrock.Error.ServiceUnavailable | Bedrock.Error.Transport) => LogLevel.Warning
+    case Bedrock.Error.Unexpected(status, _) => unexpectedLogLevel(status)
+    case _ => LogLevel.Error
+
+  private def unexpectedLogLevel(status: Status): LogLevel =
+    if status.code == 401 then LogLevel.Fatal
+    else if status.isServerError then LogLevel.Warning
+    else LogLevel.Error
 
   def jevRequestLog(request: JevMoveRequest.RequestDetails): String =
     s"Jev request question=${JevMoveRequest.QuestionId} payload=${request.toJson}"
@@ -87,11 +119,10 @@ object MoveChooser:
           (move = Decisions.Question.Choice(data.instructions, criteria)),
         ).run.provideLayer(
           ZLayer.succeed(httpClient) >>> TypeSafe.layer(TypeSafe.ApiKey(apiKey))
-        ).tapError: error =>
-          ZIO.logError(s"Jev request failed question=${JevMoveRequest.QuestionId}: ${error.getMessage}")
-        .mapError(error => JevTurnFailure(
+        ).mapError(error => JevTurnFailure(
           s"Jev request failed: ${error.getMessage}",
           requestDetails = requestDetails.toJson,
+          error = Some(error),
         ))
         choice = result.answers.move
         responseDetails = JevMoveRequest.responseDetails(choice).toJson
@@ -138,14 +169,12 @@ object MoveChooser:
           inferenceConfig = InferenceConfig(maxTokens = model.maxOutputTokens),
         )).asResponse[BedrockMove].provideLayer(bedrockLayer(httpClient, apiKey, model))
         result <- llmRequest
-          .tapError(error => ZIO.logError(
-            s"LLM request failed model=${model.id} backend=${model.backend.label}: ${error.getMessage}"
-          ))
           .mapError(error => BedrockTurnFailure(
             model.label,
             model.id,
             s"LLM turn failed: ${error.getMessage.replaceAll("(?i)bedrock", "LLM provider")}",
             requestDetails = details.message,
+            error = Some(error),
           ))
         _ <- ZIO.logInfo(
           s"LLM response model=${model.id} backend=${model.backend.label} stopReason=${result.stopReason} " +

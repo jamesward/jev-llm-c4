@@ -28,6 +28,10 @@ lazy val root = (project in file("."))
       "com.jamesward" %% "zio-decisions" % "0.2.1",
       "com.jamesward" %% "zio-http-guard" % "0.4.2",
 
+      "dev.zio" %% "zio-logging" % "2.5.5",
+      // The only slf4j provider, so Netty and the other Java libraries log through ZIO's logger.
+      "dev.zio" %% "zio-logging-slf4j2-bridge" % "2.5.5",
+
       "dev.zio" %% "zio-test" % ("dev.zio" %% "zio").version % Test,
       "dev.zio" %% "zio-test-sbt" % ("dev.zio" %% "zio").version % Test,
     ),

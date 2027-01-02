@@ -156,14 +156,35 @@ object ModelAvailability:
             ))
           case Some(key) => checkAll(client, key)
         resolution = resolve(apiResult, filters)
-        _ <- ZIO.foreachDiscard(resolution.rejected)(rejected => ZIO.logWarning(rejected.logMessage))
-        _ <- ZIO.foreachDiscard(resolution.snapshot.hidden)(hidden => ZIO.logWarning(evictionLog(hidden)))
+        _ <- logResolution(resolution)
         _ <- ZIO.logInfo(resolvedCatalogLog(resolution.snapshot.available))
         _ <- ZIO.logInfo(
           s"LLM startup availability: ${resolution.snapshot.available.size}/${BedrockModelCatalog.all.size} " +
             "native-structured-output models enabled"
         )
       yield Static(resolution.snapshot)
+
+  /**
+   * What's hidden, and a FATAL if that is everything: the models are checked only at startup, so no game can start until
+   * someone fixes the key or the selection, or restarts the app.
+   */
+  def logResolution(resolution: Resolution): UIO[Unit] =
+    val Snapshot(available, hidden, warning) = resolution.snapshot
+    val reasons = hidden.map(_.reason.linesIterator.nextOption().getOrElse("").take(200)).distinct.take(3)
+    for
+      _ <- ZIO.foreachDiscard(resolution.rejected)(rejected => ZIO.logWarning(rejected.logMessage))
+      _ <- ZIO.foreachDiscard(hidden)(value => ZIO.logWarning(evictionLog(value)))
+      _ <- ZIO.logFatal(s"No LLM model is available, so no game can start. ${(warning ++ reasons).mkString("; ")}")
+        .when(available.isEmpty)
+    yield ()
+
+  /** An availability answer this code can't read: the API's shape changed. */
+  private final class UnreadableAnswer(message: String) extends RuntimeException(message)
+
+  /** A failed check hides its models. One that can't read the answer, or a defect, won't pass by itself. */
+  private def logFailedCheck(what: String, cause: Cause[Throwable]): UIO[Unit] =
+    val stays = cause.isDie || cause.failures.exists { case _: UnreadableAnswer => true; case _ => false }
+    ZIO.logErrorCause(s"$what failed", cause).when(stays).unit
 
   private final case class Static(snapshot: Snapshot) extends ModelAvailability
 
@@ -205,13 +226,14 @@ object ModelAvailability:
           .flatMap: response =>
             response.body.asString.flatMap: body =>
               if response.status.isSuccess then
-                ZIO.fromEither(mantleModelIds(body)).mapError(RuntimeException(_)).map: availableIds =>
+                ZIO.fromEither(mantleModelIds(body)).mapError(UnreadableAnswer(_)).map: availableIds =>
                   models.map: model =>
                     if availableIds.contains(model.id) then Right(model)
                     else Left(Hidden(model, "model is not listed by the Mantle /v1/models endpoint"))
               else ZIO.succeed(hiddenAll(models, s"Mantle model-list API returned ${response.status.code}: ${body.take(300)}"))
       .catchAllCause: cause =>
-        ZIO.succeed(hiddenAll(models, s"Mantle model-list check failed: ${cause.prettyPrint.take(500)}"))
+        logFailedCheck("Mantle model-list check", cause)
+          .as(hiddenAll(models, s"Mantle model-list check failed: ${cause.prettyPrint.take(500)}"))
 
   private def hiddenAll(
     models: Vector[BedrockModelCatalog.Model],
@@ -232,8 +254,10 @@ object ModelAvailability:
         .flatMap: response =>
           response.body.asString.flatMap: body =>
             if response.status.isSuccess then
-              ZIO.fromEither(body.fromJson[Response]).map: availability =>
+              ZIO.fromEither(body.fromJson[Response]).mapError(UnreadableAnswer(_)).map: availability =>
                 if availability.isAvailable then Right(model)
                 else Left(Hidden(model, availability.unavailableReason))
             else ZIO.succeed(Left(Hidden(model, s"availability API returned ${response.status.code}: ${body.take(300)}")))
-    .catchAllCause(cause => ZIO.succeed(Left(Hidden(model, s"availability check failed: ${cause.prettyPrint.take(500)}"))))
+    .catchAllCause: cause =>
+      logFailedCheck(s"Availability check of ${model.id}", cause)
+        .as(Left(Hidden(model, s"availability check failed: ${cause.prettyPrint.take(500)}")))

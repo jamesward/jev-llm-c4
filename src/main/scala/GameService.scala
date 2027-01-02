@@ -112,8 +112,9 @@ object GameService:
             case None =>
               ZIO.logInfo(s"Computing uncached game: model=${model.id}, firstPlayer=${first.label}, gameId=$id") *>
                 runGame(initial, Board.empty, first, model, key, session)
-                  .catchAll(error => failGame(id, error, session))
-          _ <- launch(id, work, Option.when(uncached)(key))
+          logged = ZIO.logAnnotate(LogAnnotation("gameId", id), LogAnnotation("model", model.id)):
+            work.catchAllCause(cause => logFailure(cause) *> failGame(id, cause, session))
+          _ <- launch(id, logged, Option.when(uncached)(key))
         yield initial
 
     def replays(request: StartGameRequest): UIO[Boolean] =
@@ -447,7 +448,17 @@ object GameService:
             ))
           case _ => all
 
-    private def failGame(id: String, error: Throwable, channel: GameEventChannel): UIO[Unit] =
+    /** The one log line of a failed game: a turn's failure at its own level, anything else (a defect) at ERROR. */
+    private def logFailure(cause: Cause[Throwable]): UIO[Unit] =
+      val level = cause.failureOrCause match
+        case Left(failure: MoveChooser.TurnFailure) => failure.logLevel
+        case _ => LogLevel.Error
+      ZIO.logLevel(level)(ZIO.logCause("Game failed", cause)).unless(cause.isInterruptedOnly).unit
+
+    private def failGame(id: String, cause: Cause[Throwable], channel: GameEventChannel): UIO[Unit] =
+      val message = cause.failureOption match
+        case Some(error) => Option(error.getMessage).filter(_.nonEmpty).getOrElse(error.getClass.getSimpleName)
+        case None => "The game stopped because of an internal error"
       Clock.currentTime(java.util.concurrent.TimeUnit.MILLISECONDS).flatMap: now =>
         channel.transition(
           GameEventType.TurnEnd,
@@ -457,7 +468,7 @@ object GameService:
                 val value = current.copy(
                   status = GameStatus.Failed,
                   currentPlayer = None,
-                  message = Option(error.getMessage).filter(_.nonEmpty).getOrElse(error.getClass.getSimpleName),
+                  message = message,
                   turnStartedAtMs = None,
                   finishedAtMs = Some(now),
                 )
